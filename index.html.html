@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Comparison — Kasha Widgets</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;font-family:system-ui,sans-serif}body{background:transparent} [hidden]{display:none!important}
+.compare{--split:50%;position:relative;width:100%;height:100%;overflow:hidden;isolation:isolate;background:transparent;user-select:none;-webkit-user-select:none;touch-action:pan-y}
+.layer{position:absolute;inset:0;overflow:hidden;pointer-events:none}.layer>img,.layer>video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}.right{clip-path:inset(0 0 0 var(--split))}
+.divider{position:absolute;z-index:2;top:0;bottom:0;left:var(--split);width:1px;background:#fff;transform:translateX(-50%);pointer-events:none}
+.knob{position:absolute;top:50%;left:50%;width:clamp(7px,1.5vw,22px);height:14%;border-radius:999px;background:#fff;transform:translate(-50%,-50%)}
+.scrub{position:absolute;z-index:3;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:ew-resize;touch-action:pan-y}.compare:has(.scrub:focus-visible) .knob{outline:2px solid #777;outline-offset:3px}
+body.editor{background:#f5f5f3;color:#191919;height:auto;min-height:100%}.panel{max-width:900px;margin:auto;padding:32px 20px 48px}.panel h1{font-size:30px;letter-spacing:-.05em;margin:0 0 8px}.panel p{font-size:14px;color:#555;line-height:1.55}.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}.field{display:grid;gap:6px;font-size:13px;font-weight:600}.field input,.field select,textarea{width:100%;border:1px solid #d4d4d0;background:white;padding:11px;border-radius:7px;font:inherit;color:inherit}.row{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}button{border:0;border-radius:6px;background:#222;color:white;padding:11px 16px;font:inherit;cursor:pointer}button.secondary{background:#e5e5e1;color:#222}button:disabled{opacity:.5;cursor:not-allowed}.preview{position:relative;width:100%;aspect-ratio:16/9;background:#d5d5d2;overflow:hidden;margin:18px 0}.preview iframe{width:100%;height:100%;border:0;display:block}textarea{min-height:110px;font:12px/1.5 monospace;resize:vertical}.note{font-size:12px!important}@media(max-width:600px){.fields{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div id="widget" class="compare" hidden>
+ <div class="layer" id="left"></div><div class="layer right" id="right"></div>
+ <div class="divider"><div class="knob"></div></div>
+ <input class="scrub" id="scrub" type="range" min="0" max="100" step="0.1" value="50" aria-label="Compare media">
+</div>
+<main class="panel" id="editor" hidden>
+ <h1>KASHA / COMPARISON</h1><p>Two media files. One clean slider. Paste public direct media URLs to preview and generate the embed.</p>
+ <div class="fields">
+  <label class="field">Left media URL<input id="leftUrl" type="url" placeholder="https://…/original.mp4"></label>
+  <label class="field">Right media URL<input id="rightUrl" type="url" placeholder="https://…/edited.mp4"></label>
+  <label class="field">Left media type<select id="leftType"><option value="auto">Auto</option><option value="video">Video</option><option value="image">Image / GIF</option></select></label>
+  <label class="field">Right media type<select id="rightType"><option value="auto">Auto</option><option value="video">Video</option><option value="image">Image / GIF</option></select></label>
+  <label class="field">Aspect ratio<select id="ratio"><option value="16/9">16:9</option><option value="9/16">9:16</option><option value="1/1">1:1</option><option value="4/3">4:3</option><option value="3/2">3:2</option><option value="4/5">4:5</option><option value="21/9">21:9</option></select></label>
+  <label class="field">Media fit<select id="fit"><option value="contain">Contain (no cropping)</option><option value="cover">Cover (fill frame)</option></select></label>
+  <label class="field">Starting position (%)<input id="start" type="number" min="0" max="100" value="50"></label>
+  <label class="field">Intro motion<select id="hint"><option value="1">On — once on entry</option><option value="0">Off</option></select></label>
+ </div>
+ <div class="row"><button id="generate">Generate embed</button><button id="copy" class="secondary" disabled>Copy embed</button></div>
+ <p id="status" role="status" class="note"></p>
+ <div class="preview" id="preview" hidden><iframe title="Comparison preview" allow="autoplay" id="previewFrame"></iframe></div>
+ <label class="field">Embed code<textarea id="code" readonly placeholder="Your iframe code will appear here."></textarea></label>
+ <p class="note">Use MP4 (H.264) for the most reliable synchronized video comparison. Animated GIFs play independently and cannot be frame-synchronized. Media URLs must be direct, publicly accessible file links. The embedded widget contains no visible text, logos or player controls. Intro motion gently nudges the handle 6% to the right and back once, when the widget becomes visible.</p>
+</main>
+<script>
+(() => {
+ const $=id=>document.getElementById(id);const q=new URLSearchParams(location.search);
+ const validUrl=s=>{try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)?u.href:null}catch{return null}};
+ const clamp=n=>Math.max(0,Math.min(100,n));
+ if(q.get('embed')==='1'){
+  const w=$('widget');w.hidden=false;
+  const fit=q.get('fit')==='cover'?'cover':'contain';let start=Number(q.get('start')??50);if(!Number.isFinite(start))start=50;
+  const range=$('scrub');range.value=clamp(start);const update=()=>w.style.setProperty('--split',range.value+'%');update();
+  // One subtle discovery hint when the comparison first becomes visible.
+  let hintDone=false,hintFrame=0,hintTimer=0,hintObserver=null;
+  const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+  const stopHint=()=>{hintDone=true;clearTimeout(hintTimer);cancelAnimationFrame(hintFrame);hintObserver?.disconnect();};
+  range.addEventListener('pointerdown',stopHint);range.addEventListener('keydown',stopHint);
+  range.addEventListener('input',()=>{stopHint();update();});
+  function hint(){
+   if(hintDone||reduced.matches){stopHint();return;}
+   hintDone=true;hintObserver?.disconnect();
+   const from=Number(range.value),to=Math.min(100,from+6);
+   if(to===from)return;
+   const duration=1600,half=duration/2;
+   let t0=null;
+   const ease=t=>(1-Math.cos(Math.PI*t))/2;
+   const step=now=>{
+    if(t0===null)t0=now;
+    const t=Math.min(duration,now-t0);
+    const progress=t<=half?ease(t/half):ease((duration-t)/half);
+    range.value=String(from+(to-from)*progress);update();
+    if(t<duration)hintFrame=requestAnimationFrame(step);
+    else {range.value=String(from);update();}
+   };
+   hintFrame=requestAnimationFrame(step);
+  }
+  if(!reduced.matches && q.get('hint')!=='0' && 'IntersectionObserver' in window){
+   hintObserver=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+     if(hintDone)break;
+     if(entry.isIntersecting&&entry.intersectionRatio>=0.4){if(!hintTimer)hintTimer=setTimeout(hint,300);}
+     else {clearTimeout(hintTimer);hintTimer=0;}
+    }
+   },{threshold:[0,0.4]});
+   hintObserver.observe(w);
+  }
+  window.addEventListener('pagehide',stopHint);
+  function media(side){const url=validUrl(q.get(side)||'');if(!url)return null;let type=q.get(side+'Type');if(type!=='video'&&type!=='image')type=/\.(mp4|webm|ogv|mov|m4v)$/i.test(new URL(url).pathname)?'video':'image';const el=document.createElement(type==='video'?'video':'img');el.style.objectFit=fit;if(type==='video'){el.muted=true;el.defaultMuted=true;el.playsInline=true;el.preload='auto';el.setAttribute('muted','');el.setAttribute('playsinline','');el.disablePictureInPicture=true;el.disableRemotePlayback=true;}else{el.alt='';el.draggable=false;}el.src=url;$(side).append(el);return type==='video'?el:null;}
+  const videos=[media('left'),media('right')].filter(Boolean);
+  if(videos.length){
+   const [a,b]=videos;let started=false;let busy=false;let timer;
+   const tryPlay=()=>Promise.allSettled(videos.map(v=>v.play()));
+   function tick(){if(!b||!started||busy)return;const duration=Math.min(a.duration,b.duration);if(!Number.isFinite(duration)||duration<=0)return;
+    if(a.currentTime>=duration-0.025||b.currentTime>=duration-0.025||a.ended||b.ended){busy=true;videos.forEach(v=>{v.pause();v.currentTime=0;});tryPlay().finally(()=>{busy=false;});return;}
+    if(a.seeking||b.seeking)return;
+    if(a.readyState<3||b.readyState<3){if(!a.paused||!b.paused)videos.forEach(v=>v.pause());return;}
+    if(Math.abs(a.currentTime-b.currentTime)>.12)b.currentTime=a.currentTime;
+    if(a.paused||b.paused)tryPlay();
+   }
+   const begin=()=>{if(started||!videos.every(v=>v.readyState>=2))return;started=true;if(!b){a.loop=true;tryPlay();return;}videos.forEach(v=>{v.currentTime=0;});tryPlay();timer=setInterval(tick,80);};
+   videos.forEach(v=>{v.addEventListener('loadeddata',begin);v.addEventListener('canplay',begin);v.addEventListener('ended',tick);});begin();
+   range.addEventListener('pointerdown',()=>{if(started)tryPlay();else begin();});window.addEventListener('pagehide',()=>clearInterval(timer));
+  }
+  return;
+ }
+ document.body.classList.add('editor');$('editor').hidden=false;
+ $('generate').addEventListener('click',()=>{
+  const left=validUrl($('leftUrl').value.trim()),right=validUrl($('rightUrl').value.trim());if(!left||!right){$('status').textContent='Enter two valid HTTP(S) media URLs.';return;}
+  const url=new URL(location.href);url.search='';url.hash='';url.search=new URLSearchParams({embed:'1',left,right,leftType:$('leftType').value,rightType:$('rightType').value,fit:$('fit').value,start:String(clamp(Number($('start').value)||0)),hint:$('hint').value});
+  const ratio=$('ratio').value;const escape=s=>s.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  $('preview').style.aspectRatio=ratio;$('preview').hidden=false;$('previewFrame').src=url.href;
+  $('code').value=`<iframe src="${escape(url.href)}" title="Media comparison" allow="autoplay" style="display:block;width:100%;height:100%;border:0;aspect-ratio:${ratio};" loading="lazy"></iframe>`;
+  $('copy').disabled=false;$('status').textContent=location.protocol==='file:'?'Local preview only. Publish this HTML file to GitHub Pages, then generate the embed from its published address.':'Embed ready. Set your Readymag Code widget to the selected aspect ratio.';
+ });
+ $('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('code').value);$('status').textContent='Copied.';}catch{$('code').select();$('status').textContent='Press Ctrl+C or Cmd+C to copy the selected code.';}});
+})();
+</script>
+</body>
+</html>
